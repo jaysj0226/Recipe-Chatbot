@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Project checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile Python sources
+        run: python3 -m compileall -q -f .
+      - name: Test offline response-time summaries
+        working-directory: testing_RAG_CRAG_RRAG/experiment_codes
+        run: |
+          python3 - <<'PY'
+          import asyncio, io, re, tempfile
+          from contextlib import chdir, redirect_stdout
+          from types import SimpleNamespace
+          from unittest.mock import AsyncMock, patch
+
+          class Result(SimpleNamespace):
+              def model_dump(self):
+                  return vars(self)
+
+          with patch.dict("sys.modules", httpx=SimpleNamespace(), pydantic=SimpleNamespace(BaseModel=Result)):
+              import crag_test, routing_rag_test
+
+          cases = [([], []), ([7], ["7.00"]), ([9, 1, 2], ["2.00"]),
+                   ([10, 1, 3, 2], ["2.50"]), (range(1, 21), ["10.50"])]
+          with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch("asyncio.sleep", new=AsyncMock()):
+              for module, api in [(crag_test, "call_api"), (routing_rag_test, "call_routing_rag_api")]:
+                  for times, expected in cases:
+                      replies = [({}, t, "success") for t in times] + [({}, 90, "timeout"), ({}, 99, "error")]
+                      module.TEST_QUESTIONS = [{"query": "test", "category": "test"}] * len(replies)
+                      with patch.object(module, api, AsyncMock(side_effect=replies)), redirect_stdout(io.StringIO()) as log:
+                          asyncio.run(module.run_evaluation())
+                      actual = re.findall(r"중앙값: ([0-9.]+)초", log.getvalue())
+                      assert actual == expected, (module.__name__, times, expected, actual)
+          PY
