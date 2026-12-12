@@ -1,6 +1,7 @@
 import asyncio
 import time
 import json
+import statistics
 from datetime import datetime
 from typing import List, Dict
 import httpx
@@ -289,7 +290,7 @@ async def run_evaluation():
         print(f"\n응답 시간 분포:")
         print(f"  - 최소: {min(success_times):.2f}초")
         print(f"  - 최대: {max(success_times):.2f}초")
-        print(f"  - 중앙값: {sorted(success_times)[len(success_times)//2]:.2f}초")
+        print(f"  - 중앙값: {statistics.median(success_times):.2f}초")
     
     # 카테고리별 성능
     print(f"\n📁 카테고리별 성능:")
